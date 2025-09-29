@@ -45,7 +45,7 @@ urlpatterns = [
         name="password_change_done",
     ),
      path("dashboard/", assistance_views.dashboard, name="dashboard"),
-    path("dashboard-data/", views.get_dashboard_data, name="dashboard_data"),
+    path("dashboard-data/", views.get_dashboard_data, name="get_dashboard_data"),
     # In users/urls.py or assistance/urls.py (depending on your structure)
     path('fraud-alerts/', views.fraud_alerts, name='fraud_alerts'),
     path('reports/', views.reports, name='reports'),

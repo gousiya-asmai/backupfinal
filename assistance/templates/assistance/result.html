@@ -131,8 +131,8 @@
             </div>
 
             <hr />
-            <!-- Recommendations from Profile and ML -->
-            <h4>💡 Recommendations from Profile & ML Analysis:</h4>
+            <!-- Recommendations from Profile -->
+            <h4>💡 Profile-Based Recommendations:</h4>
             <ul class="suggestions">
                 {% for suggestion in suggestions %}
                     {% if "⚠️" in suggestion %}
@@ -154,6 +154,17 @@
                     {% else %}
                         <li>{{ txn_suggestion }}</li>
                     {% endif %}
+                {% endfor %}
+            </ul>
+            {% endif %}
+
+            <!-- ✅ AI-Powered Recommendations -->
+            {% if ml_recommendations %}
+            <hr />
+            <h4>🤖 AI-Powered Recommendations:</h4>
+            <ul class="suggestions">
+                {% for r in ml_recommendations %}
+                    <li>{{ r }}</li>
                 {% endfor %}
             </ul>
             {% endif %}

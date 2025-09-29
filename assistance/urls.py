@@ -11,5 +11,6 @@ urlpatterns = [
     path('dashboard/', views.dashboard, name='dashboard'),
     path('connect-gmail/', views.connect_gmail, name='connect_gmail'),
     path('oauth2callback/', views.oauth2callback, name='oauth2callback'),
+    path("all-suggestions/", views.all_suggestions, name="all_suggestions"),
     
 ]
