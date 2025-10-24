@@ -14,7 +14,7 @@
             color: #673b89;
         }
         .card {
-            max-width: 700px;
+            max-width: 900px;
             margin: 36px auto;
             border-radius: 20px;
             box-shadow: 0px 4px 32px #a480e322, 0 1px 9px #7a4fff15;
@@ -28,6 +28,7 @@
         }
         h4 {
             font-size: 1.19rem;
+            text-align: left;
         }
         ul.suggestions {
             list-style: none;
@@ -97,15 +98,35 @@
             background: linear-gradient(90deg,#7a4fff 60%,#965af7 100%);
             color: #fff;
         }
-        .section-title {
-            margin-top: 18px;
-            font-size: 1.14rem;
-            font-weight: 600;
-            text-align: left;
-            color: #914dda;
+        .btn-sm {
+            font-size: 0.85em;
+            padding: 5px 10px;
         }
         hr {
             border-top: 2px solid #dab7ff;
+        }
+        table.transactions {
+            width: 100%;
+            background: #fdfaff;
+            border-radius: 12px;
+            overflow: hidden;
+        }
+        table.transactions th {
+            background: #ede2ff;
+            color: #673b89;
+            padding: 10px;
+        }
+        table.transactions td {
+            padding: 10px;
+            border-bottom: 1px solid #e7d7ff;
+            color: #673b89;
+            vertical-align: middle;
+        }
+        table.transactions tr:last-child td {
+            border-bottom: none;
+        }
+        table.transactions td:last-child {
+            text-align: center;
         }
         @media (max-width:600px) {
             .card {padding: 14px 3px;}
@@ -140,13 +161,15 @@
                     {% else %}
                         <li>{{ suggestion }}</li>
                     {% endif %}
+                {% empty %}
+                    <li>No profile-based suggestions.</li>
                 {% endfor %}
             </ul>
 
-            <!-- Gmail Transaction Insights -->
+            <!-- Gmail Suggestions -->
             {% if gmail_suggestions %}
             <hr />
-            <h4>💰 Insights from Recent Transactions:</h4>
+            <h4>📧 Gmail-Based Suggestions:</h4>
             <ul class="suggestions">
                 {% for txn_suggestion in gmail_suggestions %}
                     {% if "⚠️" in txn_suggestion %}
@@ -156,6 +179,47 @@
                     {% endif %}
                 {% endfor %}
             </ul>
+            {% endif %}
+
+            <!-- Gmail Transactions -->
+            {% if transactions %}
+            <hr />
+            <h4>💳 Recent Gmail Transactions:</h4>
+            <div class="table-responsive">
+                <table class="transactions table">
+                    <thead>
+                        <tr>
+                            <th>Date</th>
+                            <th>Description</th>
+                            <th class="text-end">Amount</th>
+                            <th>Email</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for txn in transactions %}
+                            <tr>
+                                <td>{{ txn.date|default:"—" }}</td>
+                                <td>{{ txn.description }}</td>
+                                <td class="text-end">{{ txn.currency }} {{ txn.amount }}</td>
+                                <td>
+                                    <a href="https://mail.google.com/mail/u/0/#inbox/{{ txn.message_id }}" 
+                                       target="_blank" 
+                                       class="btn btn-sm btn-outline-primary">
+                                        📧 View Email
+                                    </a>
+                                </td>
+                            </tr>
+                        {% empty %}
+                            <tr><td colspan="4">No transactions found.</td></tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% else %}
+                <p class="text-center mt-3">
+                    ⚠️ No Gmail transactions available. 
+                    <a href="{% url 'connect_gmail' %}" class="btn btn-sm btn-outline-primary mt-2">Reconnect Gmail</a>
+                </p>
             {% endif %}
 
             <!-- ✅ AI-Powered Recommendations -->

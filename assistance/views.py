@@ -19,6 +19,7 @@ from googleapiclient.discovery import build
 
 from assistance.utils import train_model, predict_assistance, generate_recommendations, is_gmail_connected
 
+
 # Gmail API scopes
 SCOPES = ["https://www.googleapis.com/auth/gmail.readonly"]
 
@@ -119,12 +120,13 @@ def get_latest_emails(user):
 # -------------------------------------------------------------------
 @login_required
 def dashboard(request):
-    """User dashboard showing profile, Gmail connection, and latest suggestions."""
+    """User dashboard showing profile, Gmail connection, latest suggestions, and Gmail transactions."""
     user = request.user
 
+    # ✅ Gmail connection status
     gmail_connected = is_gmail_connected(user)
 
-    # Get profile safely
+    # ✅ Get profile safely
     profile_data = {}
     try:
         user_profile = UserProfile.objects.get(user=user)
@@ -136,19 +138,30 @@ def dashboard(request):
     except UserProfile.DoesNotExist:
         messages.warning(request, "⚠️ Please complete your profile to get better suggestions.")
 
-    # Fetch last 5 suggestions
+    # ✅ Fetch last 5 suggestions
     suggestions = SmartSuggestion.objects.filter(user=user).order_by("-created_at")[:5]
+
+    # ✅ Fetch last 5 Gmail transactions
+    transactions = []
+    if gmail_connected:
+        try:
+            all_txns = fetch_recent_transactions(user)  # returns list of dicts
+            transactions = all_txns[:5] if all_txns else []
+        except Exception as e:
+            print("Error fetching Gmail transactions for dashboard:", e)
+            transactions = []
 
     return render(request, "users/dashboard.html", {
         "profile": profile_data,
         "suggestions": suggestions,
         "gmail_connected": gmail_connected,
+        "transactions": transactions,
     })
-
 
 # -------------------------------------------------------------------
 # Assistance Engine
 # -------------------------------------------------------------------
+# ---------------- Assistance ----------------
 @login_required
 def assist_home(request):
     """Main financial assistance logic (heuristics + ML + Gmail)."""
@@ -164,6 +177,7 @@ def assist_home(request):
         if form.is_valid():
             profile, created = FinancialProfile.objects.get_or_create(user=request.user)
 
+            # ✅ Save form data into profile
             for field, value in form.cleaned_data.items():
                 setattr(profile, field, value)
 
@@ -210,17 +224,20 @@ def assist_home(request):
             if getattr(profile, "financial_goals", ""):
                 suggestion_messages.append(f"💡 Your financial goal: {profile.financial_goals}")
 
-            # --- Gmail Suggestions ---
+            # --- Gmail Transactions + Suggestions ---
             gmail_suggestions = []
+            transactions = []
             try:
-                transactions = fetch_recent_transactions(request.user)
+                transactions = fetch_recent_transactions(request.user)  # ✅ pass user object
                 if transactions:
                     gmail_suggestions = generate_suggestions(profile.__dict__, transactions)
+                else:
+                    gmail_suggestions.append("💡 No unusual transactions detected in recent Gmail messages.")
             except Exception as e:
                 print("Error fetching Gmail transactions:", e)
-                gmail_suggestions.append("⚠️ Could not fetch Gmail transactions. Check Gmail API setup.")
+                gmail_suggestions.append("⚠️ Could not fetch Gmail transactions. Please reconnect Gmail.")
 
-            # --- ML Model ---
+            # --- ML Model (train + predict) ---
             train_model(FinancialProfile.objects.all())
             assistance_required = predict_assistance(profile)
             if assistance_required is None:
@@ -233,6 +250,7 @@ def assist_home(request):
             profile.suggestion = "\n".join(all_suggestions)
             profile.save()
 
+            # Save result for tracking
             if user_profile:
                 AssistanceResult.objects.create(
                     user=user_profile,
@@ -241,6 +259,7 @@ def assist_home(request):
                     submitted_at=timezone.now(),
                 )
 
+            # Save each suggestion individually
             for s in all_suggestions:
                 SmartSuggestion.objects.create(
                     user=request.user,
@@ -248,7 +267,7 @@ def assist_home(request):
                     is_alert=s.startswith("⚠️"),
                 )
 
-            # Send email report
+            # --- Email report ---
             try:
                 email_subject = "Your Financial Assistance Report"
                 email_message = f"""
@@ -270,21 +289,23 @@ Thank you for using our system.
             except Exception as e:
                 print("Email sending error:", e)
 
+            # ✅ Pass transactions to template
             return render(request, "assistance/result.html", {
                 "profile": profile,
                 "income": income,
                 "suggestions": suggestion_messages,
                 "gmail_suggestions": gmail_suggestions,
+                "transactions": transactions,
                 "ml_recommendations": ml_recommendations,
                 "ml_assistance_required": assistance_required,
             })
 
+        # form invalid
         return render(request, "assistance/home.html", {"form": form, "income": income})
 
-    else:
-        form = FinancialProfileForm()
-        return render(request, "assistance/home.html", {"form": form, "income": income})
-
+    # GET request
+    form = FinancialProfileForm()
+    return render(request, "assistance/home.html", {"form": form, "income": income})
 
 # -------------------------------------------------------------------
 # All Suggestions

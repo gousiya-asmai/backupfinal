@@ -1,3 +1,5 @@
+# users/views.py
+
 from django.shortcuts import render, redirect
 from django.contrib.auth import login, logout, authenticate
 from django.contrib.auth.models import User
@@ -5,18 +7,17 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.mail import send_mail
 from django.utils import timezone
-import random
 from django.db.models import Sum, Count
 from django.http import JsonResponse
+import random
 
 # Models
 from transactions.models import Transaction
-from assistance.models import FinancialProfile, AssistanceResult, SmartSuggestion
+from assistance.models import SmartSuggestion
 from users.models import UserProfile
 
-# Gmail Utils
-from emails.utils import gmail_authenticate
-from emails.gmail_auth import gmail_authenticate, get_latest_emails
+# Utils (Removed gmail_authenticate)
+from users.utils import fetch_latest_emails, fetch_recent_transactions, save_transactions_to_db
 
 # Forms
 from users.forms import UserUpdateForm, ProfileUpdateForm
@@ -49,8 +50,6 @@ def signup_view(request):
 
         try:
             user = User.objects.create_user(username=username, email=email, password=password1)
-            user.save()
-            # Create an empty UserProfile for this new user
             UserProfile.objects.get_or_create(user=user, email=user.email, name=user.username)
             messages.success(request, "✅ Account created successfully. Please login.")
             return redirect("login")
@@ -61,25 +60,25 @@ def signup_view(request):
     return render(request, "users/signup.html")
 
 
-# ------------------- Login (Email+OTP or Username+Password) -------------------
+# ------------------- Login (Username+Password or Email+OTP) -------------------
 def login_view(request):
     if request.method == "POST":
         username = request.POST.get("username")
         password = request.POST.get("password")
         email = request.POST.get("email")
 
-        # Case 1: Username + password login
+        # Username + password login
         if username and password:
             user = authenticate(request, username=username, password=password)
             if user:
                 login(request, user)
-                _check_profile_and_send_email(user)  # ✅ check completeness + email
+                _check_profile_and_send_email(user)
                 return redirect("dashboard")
             else:
                 messages.error(request, "Incorrect username or password.")
                 return redirect("login")
 
-        # Case 2: Email login (OTP flow)
+        # Email + OTP login
         elif email:
             user_qs = User.objects.filter(email=email)
             if user_qs.exists():
@@ -117,21 +116,21 @@ def verify_otp_view(request):
         user_id = request.session.get("user_id")
         otp_expiry = request.session.get("otp_expiry")
 
+        # Expiry check
         if otp_expiry and timezone.now() > timezone.datetime.fromisoformat(otp_expiry):
             messages.error(request, "⏳ OTP expired. Please request a new one.")
-            request.session.pop("otp", None)
-            request.session.pop("user_id", None)
-            request.session.pop("otp_expiry", None)
+            for k in ["otp", "user_id", "otp_expiry"]:
+                request.session.pop(k, None)
             return redirect("login")
 
+        # OTP match
         if session_otp and input_otp == session_otp:
             try:
                 user = User.objects.get(id=user_id)
                 login(request, user)
-                _check_profile_and_send_email(user)  # ✅ check completeness
-                request.session.pop("otp", None)
-                request.session.pop("user_id", None)
-                request.session.pop("otp_expiry", None)
+                _check_profile_and_send_email(user)
+                for k in ["otp", "user_id", "otp_expiry"]:
+                    request.session.pop(k, None)
                 return redirect("dashboard")
             except User.DoesNotExist:
                 messages.error(request, "User not found. Please login again.")
@@ -146,27 +145,28 @@ def verify_otp_view(request):
 # ------------------- Resend OTP -------------------
 def resend_otp_view(request):
     user_id = request.session.get("user_id")
-    if user_id:
-        try:
-            user = User.objects.get(id=user_id)
-            otp = random.randint(100000, 999999)
-            request.session["otp"] = str(otp)
-            request.session["otp_expiry"] = (timezone.now() + timezone.timedelta(minutes=5)).isoformat()
-
-            send_mail(
-                subject="Your Login OTP",
-                message=f"Your OTP for login is: {otp}\n\n(Valid for 5 minutes)",
-                from_email="noreply@financesystem.com",
-                recipient_list=[user.email],
-                fail_silently=False,
-            )
-            messages.success(request, f"🔄 OTP resent to {user.email}. Please verify.")
-        except User.DoesNotExist:
-            messages.error(request, "User session expired. Please login again.")
-            return redirect("login")
-    else:
+    if not user_id:
         messages.error(request, "Session expired. Please login again.")
         return redirect("login")
+
+    try:
+        user = User.objects.get(id=user_id)
+        otp = random.randint(100000, 999999)
+        request.session["otp"] = str(otp)
+        request.session["otp_expiry"] = (timezone.now() + timezone.timedelta(minutes=5)).isoformat()
+
+        send_mail(
+            subject="Your Login OTP",
+            message=f"Your OTP for login is: {otp}\n\n(Valid for 5 minutes)",
+            from_email="noreply@financesystem.com",
+            recipient_list=[user.email],
+            fail_silently=False,
+        )
+        messages.success(request, f"🔄 OTP resent to {user.email}. Please verify.")
+    except User.DoesNotExist:
+        messages.error(request, "User session expired. Please login again.")
+        return redirect("login")
+
     return redirect("verify_otp")
 
 
@@ -178,10 +178,10 @@ def update_email_view(request):
         if new_email:
             request.user.email = new_email
             request.user.save()
-            messages.success(request, "Email updated successfully!")
+            messages.success(request, "✅ Email updated successfully!")
             return redirect("profile")
         else:
-            messages.error(request, "Please provide a valid email.")
+            messages.error(request, "❌ Please provide a valid email.")
     return render(request, "users/update_email.html")
 
 
@@ -193,10 +193,8 @@ def dashboard_view(request):
     if not profile.is_complete():
         messages.warning(request, "⚠️ Your profile is incomplete. Please update it.")
 
-    # ✅ Fetch last 5 smart suggestions
     suggestions = SmartSuggestion.objects.filter(user=request.user).order_by("-created_at")[:5]
 
-    # Pass profile info + suggestions
     context = {
         "profile": profile,
         "income": profile.income or 0.0,
@@ -207,12 +205,12 @@ def dashboard_view(request):
     return render(request, "users/dashboard.html", context)
 
 
+# ------------------- Dashboard Data (AJAX) -------------------
 @login_required
 def get_dashboard_data(request):
     user = request.user
     transactions = Transaction.objects.filter(user=user)
 
-    # Filter by period
     period = request.GET.get("period", "all")
     if period == "7":
         start_date = timezone.now() - timezone.timedelta(days=7)
@@ -226,13 +224,13 @@ def get_dashboard_data(request):
     savings = total_income - total_spending
 
     alerts = []
-    if total_spending > (0.7 * total_income) and total_income > 0:
+    if total_income > 0 and total_spending > 0.7 * total_income:
         alerts.append("⚠️ High spending: over 70% of your income.")
-    fraud_count = transactions.filter(is_fraud=True).count()
-    if fraud_count > 0:
-        alerts.append(f"⚠️ {fraud_count} fraud transactions detected!")
     if savings < 0:
         alerts.append("⚠️ Overspending: savings are negative.")
+    fraud_count = transactions.filter(is_fraud=True).count()
+    if fraud_count:
+        alerts.append(f"⚠️ {fraud_count} fraud transactions detected!")
 
     category_spending = list(
         transactions.filter(transaction_type="debit").values("category").annotate(total=Sum("amount"))
@@ -250,6 +248,29 @@ def get_dashboard_data(request):
     })
 
 
+# ------------------- Connect Gmail -------------------
+@login_required
+def connect_gmail(request):
+    """Fetch Gmail data using users.utils (no gmail_authenticate)"""
+    try:
+        latest_emails = fetch_latest_emails(request.user, max_results=5)
+        transactions = fetch_recent_transactions(request.user, max_results=10)
+
+        if transactions:
+            save_transactions_to_db(request.user, transactions)
+
+        request.session["gmail_connected"] = True
+        request.session["latest_emails"] = latest_emails
+        request.session["gmail_transactions"] = transactions
+
+        messages.success(request, "✅ Gmail connected and data fetched successfully!")
+    except Exception as e:
+        print("⚠️ Gmail connection error:", e)
+        messages.error(request, f"Error connecting Gmail: {str(e)}")
+
+    return redirect("dashboard")
+
+
 # ------------------- Logout -------------------
 @login_required
 def logout_view(request):
@@ -261,10 +282,10 @@ def logout_view(request):
 # ------------------- Profile -------------------
 @login_required
 def profile_view(request):
-    profile, _ = UserProfile.objects.get_or_create(user=request.user, defaults={
-        "email": request.user.email,
-        "name": request.user.username
-    })
+    profile, _ = UserProfile.objects.get_or_create(
+        user=request.user,
+        defaults={"email": request.user.email, "name": request.user.username},
+    )
 
     if request.method == "POST":
         u_form = UserUpdateForm(request.POST, instance=request.user)
@@ -272,20 +293,7 @@ def profile_view(request):
         if u_form.is_valid() and p_form.is_valid():
             u_form.save()
             p_form.save()
-
-            # ✅ Send confirmation email after profile update
-            try:
-                send_mail(
-                    subject="Profile Updated",
-                    message="Hello, your profile has been updated successfully.",
-                    from_email="noreply@financesystem.com",
-                    recipient_list=[request.user.email],
-                    fail_silently=True,
-                )
-            except Exception:
-                pass
-
-            messages.success(request, "✅ Profile updated successfully! Confirmation email sent.")
+            messages.success(request, "✅ Profile updated successfully!")
             return redirect("profile")
         else:
             messages.error(request, "❌ Please correct the errors below.")
@@ -296,28 +304,12 @@ def profile_view(request):
     return render(request, "users/profile.html", {"u_form": u_form, "p_form": p_form, "profile": profile})
 
 
-# ------------------- Assistance -------------------
+# ------------------- Misc Pages -------------------
 @login_required
 def assistance_view(request):
     return redirect("assist_home")
 
 
-# ------------------- Connect Gmail -------------------
-@login_required
-def connect_gmail(request):
-    try:
-        service = gmail_authenticate(request.user)
-        if service:
-            messages.success(request, "✅ Gmail connected successfully!")
-            request.session["gmail_connected"] = True
-        else:
-            messages.error(request, "❌ Failed to connect Gmail.")
-    except Exception as e:
-        messages.error(request, f"Error connecting Gmail: {str(e)}")
-    return redirect("dashboard")
-
-
-# ------------------- Fraud Check -------------------
 @login_required
 def fraud_check_view(request):
     return render(request, "fraud/fraud_check.html")
@@ -335,15 +327,14 @@ def settings(request):
     return render(request, "users/settings.html")
 
 
-# ------------------- Private Helper -------------------
+# ------------------- Helper -------------------
 def _check_profile_and_send_email(user):
-    """Send reminder email if profile incomplete after login"""
     try:
         profile = user.profile
         if not profile.is_complete():
             send_mail(
                 subject="Complete Your Profile",
-                message="Hello, your profile is incomplete. Please update it with your name, phone, income, and profile photo.",
+                message="Your profile is incomplete. Please update it.",
                 from_email="noreply@financesystem.com",
                 recipient_list=[user.email],
                 fail_silently=True,
